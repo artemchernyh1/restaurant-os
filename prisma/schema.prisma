@@ -1,0 +1,251 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// NOTE: SQLite does not support native enums.
+// All enum-like fields use String with application-level validation.
+// To switch to PostgreSQL: change provider to "postgresql" and restore enum blocks.
+// Prisma @map decorators let us keep TypeScript enums in application code.
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Restaurant {
+  id       String  @id @default(cuid())
+  name     String
+  address  String?
+  timezone String  @default("UTC")
+  slug     String  @unique
+
+  users       User[]
+  tables      Table[]
+  menuItems   MenuItem[]
+  ingredients Ingredient[]
+  orders      Order[]
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?
+  // UserRole: OWNER | MANAGER | HEAD_WAITER | WAITER | BARTENDER | KITCHEN | CASHIER | ANALYST
+  role          String    @default("WAITER")
+  restaurantId  String?
+
+  accounts  Account[]
+  sessions  Session[]
+  restaurant Restaurant? @relation(fields: [restaurantId], references: [id])
+
+  orders       Order[]        @relation("WaiterOrders")
+  orderHistory OrderHistory[]
+  inventoryTransactions InventoryTransaction[]
+}
+
+model Table {
+  id           String @id @default(cuid())
+  number       Int
+  seats        Int
+  zone         String @default("Main Hall")
+  // TableStatus: AVAILABLE | OCCUPIED | RESERVED | CLEANING
+  status       String @default("AVAILABLE")
+  restaurantId String
+
+  restaurant   Restaurant    @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orders       Order[]
+  reservations Reservation[]
+
+  @@unique([restaurantId, number])
+  @@index([restaurantId, status])
+}
+
+model MenuCategory {
+  id        String @id @default(cuid())
+  name      String
+  sortOrder Int    @default(0)
+
+  items MenuItem[]
+}
+
+model MenuItem {
+  id           String  @id @default(cuid())
+  name         String
+  code         String
+  price        Float
+  categoryId   String
+  restaurantId String
+  available    Boolean @default(true)
+  tag          String?
+
+  category    MenuCategory       @relation(fields: [categoryId], references: [id])
+  restaurant  Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orderItems  OrderItem[]
+  ingredients MenuItemIngredient[]
+
+  @@index([restaurantId, available])
+}
+
+model MenuItemIngredient {
+  menuItemId   String
+  ingredientId String
+  quantity     Float
+  unit         String
+
+  menuItem   MenuItem   @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+
+  @@id([menuItemId, ingredientId])
+}
+
+model Ingredient {
+  id           String @id @default(cuid())
+  sku          String
+  name         String
+  category     String
+  unit         String
+  parLevel     Float
+  cost         Float
+  supplierId   String?
+  restaurantId String
+
+  restaurant   Restaurant           @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  transactions InventoryTransaction[]
+  menuItems    MenuItemIngredient[]
+
+  @@unique([restaurantId, sku])
+  @@index([restaurantId])
+}
+
+// APPEND-ONLY — never update or delete at the application layer
+// Current stock = SUM(delta) for a given ingredientId (CQRS pattern)
+model InventoryTransaction {
+  id           String   @id @default(cuid())
+  ingredientId String
+  // InventoryTxType: SALE | WASTE | ADJUSTMENT | DELIVERY | TRANSFER
+  type         String
+  delta        Float    // signed: negative = outflow
+  note         String?
+  orderId      String?
+  userId       String
+  createdAt    DateTime @default(now())
+
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id])
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@index([ingredientId, createdAt])
+  @@index([orderId])
+}
+
+model Order {
+  id           String   @id @default(cuid())
+  number       Int
+  // OrderStatus: NEW | ACCEPTED | PREPARING | READY | SERVED | CLOSED | CANCELLED
+  status       String   @default("NEW")
+  // OrderChannel: DINE_IN | BAR | TAKEOUT
+  channel      String   @default("DINE_IN")
+  tableId      String?
+  waiterId     String?
+  restaurantId String
+  note         String?
+  discount     Float    @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  closedAt     DateTime?
+
+  restaurant Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  table      Table?       @relation(fields: [tableId], references: [id])
+  waiter     User?        @relation("WaiterOrders", fields: [waiterId], references: [id])
+  items      OrderItem[]
+  history    OrderHistory[]
+
+  @@index([restaurantId, status, createdAt])
+  @@index([restaurantId, closedAt])
+}
+
+model OrderItem {
+  id         String  @id @default(cuid())
+  orderId    String
+  menuItemId String
+  quantity   Int
+  price      Float
+  note       String?
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id])
+
+  @@index([orderId])
+}
+
+model OrderHistory {
+  id        String   @id @default(cuid())
+  orderId   String
+  from      String   // OrderStatus
+  to        String   // OrderStatus
+  actorId   String
+  note      String?
+  timestamp DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User  @relation(fields: [actorId], references: [id])
+
+  @@index([orderId, timestamp])
+}
+
+model Reservation {
+  id           String   @id @default(cuid())
+  guestName    String
+  guestEmail   String?
+  partySize    Int
+  tableId      String?
+  restaurantId String
+  scheduledAt  DateTime
+  // ReservationStatus: CONFIRMED | ARRIVED | SEATED | CANCELLED | NO_SHOW
+  status       String   @default("CONFIRMED")
+  note         String?
+  createdAt    DateTime @default(now())
+
+  table Table? @relation(fields: [tableId], references: [id])
+
+  @@index([restaurantId, scheduledAt])
+}
