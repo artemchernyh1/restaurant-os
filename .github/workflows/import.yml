@@ -1,0 +1,20 @@
+name: Import verified sources
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/import.yml']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and unpack source files
+        run: |
+          echo '84b2bce7a8886a422df20e53243af519c7b41cb1a885d5ce7577f490761542ab  restaurant-os.zip' | sha256sum --check
+          unzip -q restaurant-os.zip
+          git rm restaurant-os.zip
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Add RestaurantOS source, tests and documentation'
+          git push origin HEAD:main
