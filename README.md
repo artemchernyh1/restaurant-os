@@ -1,12 +1,14 @@
 # RestaurantOS
 
-[Open demo](https://restaurant-os-fawn.vercel.app/) · [Order rules](lib/order-machine.ts) · [Test scenarios](__tests__/scenarios/e2e.test.ts)
+[Открыть демо](https://restaurant-os-fawn.vercel.app/)
 
-A restaurant workspace for taking orders, tracking kitchen tickets and keeping ingredient counts in sync.
+Официант выбирает столик и добавляет блюда в заказ. На кухне заказ появляется на отдельном экране. Там повар отмечает, что начал готовить, а потом — что блюда можно забирать.
 
-**Next.js 16 · TypeScript · tRPC · Prisma · SQLite · Vitest**
+## Когда списывать продукты
 
-## From table to kitchen
+Допустим, гость заказал две порции пасты, а через минуту передумал. Если сразу списать продукты, при отмене придётся возвращать их на склад.
+
+Поэтому я привязал списание к статусу `PREPARING`. Пока готовка не началась, менеджер может отменить заказ. Когда кухня берёт его в работу, сервер умножает количество каждого ингредиента из рецепта на число порций. Смена статуса и списание проходят в одной транзакции.
 
 ```mermaid
 flowchart LR
@@ -16,18 +18,21 @@ flowchart LR
   ACCEPTED --> CANCELLED
 ```
 
-The important boundary is **PREPARING**. A waiter can still cancel an accepted ticket. Once cooking starts, the server records the status change and deducts ingredients from the recipe in one database transaction. The kitchen receives an update over Server-Sent Events.
+- [Какие переходы разрешены](lib/order-machine.ts)
+- [Как считаются остатки и меняется статус](server/routers/orders.ts)
+- [Кто может отменять и закрывать заказы](lib/permissions.ts)
 
-| Question | Start here |
-| --- | --- |
-| Which actions can a user take? | [Role permissions](lib/permissions.ts) |
-| Can a ticket skip a step? | [Order state machine](lib/order-machine.ts) |
-| When does stock change? | [Order mutations](server/routers/orders.ts) |
-| How does the kitchen get updates? | [Event stream](app/api/sse/kitchen/route.ts) |
+## Локальный запуск
 
-## Run locally
+Стек — Next.js, TypeScript, tRPC, Prisma и SQLite. Для запуска подойдёт Node.js 22 с npm.
 
-Use Node.js 22 and npm. In the project root, create a local `.env` with `DATABASE_URL="file:./dev.db"` and a fresh `AUTH_SECRET`. Generate the secret with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+Создай в корне проекта файл `.env` с двумя переменными. Для `DATABASE_URL` укажи `"file:./dev.db"`, для `AUTH_SECRET` сгенерируй значение командой ниже.
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Затем установи зависимости, примени миграции и заполни базу примерами.
 
 ```sh
 npm ci
@@ -36,8 +41,10 @@ npm run db:seed
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000) and use a local demo account from [the seed file](prisma/seed.ts). Keep seeded accounts out of production.
+Открой [localhost:3000](http://localhost:3000). Тестовые аккаунты для разных ролей есть в [prisma/seed.ts](prisma/seed.ts). Используй их только локально.
 
-## Check the business rules
+## Тесты и ограничения
 
-Run `npm test -- --run` against a disposable local database. The [test suite](__tests__) covers order transitions, role permissions, tables and inventory. The kitchen event bus runs in memory, so a multi-instance deployment would need shared event delivery.
+`npm test -- --run` запускает [тесты](./__tests__/) для заказов, склада, столиков и прав доступа. После каждого теста таблицы в `prisma/test.db` очищаются.
+
+[Экран кухни](app/kitchen/page.tsx) получает обновления через SSE. Сейчас [события](lib/kitchen-events.ts) передаются внутри одного процесса. Если запустить несколько экземпляров приложения, для них понадобится общий канал событий.
